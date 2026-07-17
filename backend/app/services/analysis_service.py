@@ -45,14 +45,13 @@ def analyze(text_or_document) -> dict:
 
 # MVP OpenAI 분석 흐름. 기존 규칙 기반 함수는 다른 후속 기능과의 호환을 위해 남겨두고,
 # 현재 문서 분석 워크플로에서는 아래 함수를 사용한다.
-import json
-
-from openai import OpenAI, OpenAIError
+from openai import OpenAIError
 from pydantic import ValidationError
 
 from app.api.schemas.document import AIAnalysis
 from app.core.config import settings
 from app.core.errors import DocumentProcessingError
+from app.services.openai_service import request_json_completion
 
 
 ANALYSIS_SYSTEM_PROMPT = """
@@ -67,35 +66,20 @@ review_items의 각 객체는 category(string), reason(string)을 가져야 합�
 
 
 def analyze_document(text: str) -> dict:
-    if not settings.openai_api_key:
-        raise DocumentProcessingError(
-            "OPENAI_API_KEY가 설정되지 않았습니다. .env 파일을 확인하세요.",
-            status_code=500,
-            code="OPENAI_CONFIG_ERROR",
-        )
-
-    client = OpenAI(api_key=settings.openai_api_key)
     try:
-        response = client.chat.completions.create(
-            model=settings.openai_model,
-            temperature=0,
+        response_data = request_json_completion(
+            ANALYSIS_SYSTEM_PROMPT,
+            text[: settings.max_analysis_chars],
             response_format={"type": "json_object"},
-            messages=[
-                {"role": "system", "content": ANALYSIS_SYSTEM_PROMPT},
-                {"role": "user", "content": text[: settings.max_analysis_chars]},
-            ],
         )
-        content = response.choices[0].message.content
-        if not content:
-            raise ValueError("empty model response")
-        return AIAnalysis.model_validate(json.loads(content)).model_dump()
+        return AIAnalysis.model_validate(response_data).model_dump()
     except OpenAIError as exc:
         raise DocumentProcessingError(
             "OpenAI 분석 서비스를 호출하지 못했습니다. 잠시 후 다시 시도하세요.",
             status_code=502,
             code="OPENAI_API_ERROR",
         ) from exc
-    except (json.JSONDecodeError, ValidationError, ValueError, TypeError) as exc:
+    except (ValidationError, ValueError, TypeError) as exc:
         raise DocumentProcessingError(
             "OpenAI 응답 형식이 올바르지 않습니다.",
             status_code=502,
